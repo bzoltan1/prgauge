@@ -3,15 +3,16 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
-import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 GITLAB = "https://gitlab.suse.de"
 REVIEW_ACTIONS = {"approved", "closed", "declined"}
 NOTE_TARGETS = {"Note", "DiffNote", "DiscussionNote"}
+MAX_PAGES = 60
 TOKEN_FILE = os.path.expanduser("~/.config/opencode/secrets/gitlab_suse_de.token")
 
 WINDOWS = [
@@ -99,10 +100,13 @@ def summarize(events, now, me, author_of):
     return {name: (len(created[name]), len(reviewed[name])) for name, _, _ in WINDOWS}
 
 
-def gitlab_request(path, token):
-    req = urllib.request.Request(GITLAB + path, headers={"PRIVATE-TOKEN": token})
+def gitlab_request(path, token, with_headers=False):
+    url = GITLAB + path if path.startswith("/") else path
+    req = urllib.request.Request(url, headers={"PRIVATE-TOKEN": token})
     with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+        data = json.load(resp)
+        headers = dict(resp.headers)
+    return (data, headers) if with_headers else data
 
 
 def mr_author(key, token, cache):
@@ -114,23 +118,34 @@ def mr_author(key, token, cache):
     return cache[key]
 
 
+def gitlab_events(now, token):
+    oldest = now - timedelta(days=max(d for _, d, _ in WINDOWS) + 1)
+    url = f"/api/v4/events?after={oldest.date().isoformat()}&per_page=100&sort=desc"
+    pages = 0
+    while url:
+        pages += 1
+        if pages > MAX_PAGES:
+            print(
+                f"gitlab: stopped after {MAX_PAGES} pages of events;"
+                " counts may be incomplete",
+                file=sys.stderr,
+            )
+            break
+        batch, headers = gitlab_request(url, token, with_headers=True)
+        yield from batch
+        match = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", ""))
+        url = match.group(1) if match else None
+
+
 def gitlab(now, token):
     me = gitlab_request("/api/v4/user", token)["id"]
-    oldest = now - timedelta(days=max(d for _, d, _ in WINDOWS))
-    after = iso(oldest)
-    events = []
-    page = 1
-    while page <= 50:
-        q = urllib.parse.urlencode(
-            {"after": after, "per_page": 100, "page": page, "sort": "desc"}
+    events = list(gitlab_events(now, token))
+    if not any(created_key(ev) or reviewed_key(ev) for ev in events):
+        print(
+            "gitlab: no merge request events returned; the events API may have"
+            " changed and counts are meaningless",
+            file=sys.stderr,
         )
-        batch = gitlab_request(f"/api/v4/events?{q}", token)
-        if not batch:
-            break
-        events.extend(batch)
-        if len(batch) < 100:
-            break
-        page += 1
     cache = {}
     return summarize(events, now, me, lambda key: mr_author(key, token, cache))
 
