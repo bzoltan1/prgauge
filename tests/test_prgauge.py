@@ -1,5 +1,7 @@
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import pathlib
 import tempfile
@@ -368,6 +370,18 @@ class GitlabUserTest(unittest.TestCase):
     def test_username_with_url_syntax_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "not a GitLab username"):
             prgauge.gitlab_user_id(BASE, "t", "../admin")
+
+    def test_slow_fetch_announces_itself_on_stderr(self):
+        original_events = prgauge.gitlab_events
+        prgauge.gitlab_request = lambda url, token, with_headers=False: {"id": 591}
+        prgauge.gitlab_events = lambda *a: iter([])
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                prgauge.gitlab(NOW, BASE, "t")
+        finally:
+            prgauge.gitlab_events = original_events
+        self.assertIn("fetching events", err.getvalue())
 
     def test_events_are_fetched_for_the_requested_user(self):
         def fake(url, token, with_headers=False):

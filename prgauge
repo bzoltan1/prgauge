@@ -184,6 +184,11 @@ def gitlab_user_id(base, token, username):
 
 
 def gitlab(now, base, token, username=""):
+    print(
+        "gitlab: fetching events and merge request authors, this can take a"
+        " minute or two",
+        file=sys.stderr,
+    )
     if username:
         me = gitlab_user_id(base, token, username)
     else:
