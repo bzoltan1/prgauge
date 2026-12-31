@@ -1,6 +1,8 @@
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -15,6 +17,7 @@ SPEC.loader.exec_module(prgauge)
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 ME = 943
+BASE = "https://gitlab.example"
 
 
 def stamp(delta):
@@ -175,7 +178,7 @@ class EventsPaginationTest(unittest.TestCase):
         prgauge.gitlab_request = self.original
 
     def test_empty_page_does_not_stop_and_next_link_is_followed(self):
-        page2 = "https://gitlab.suse.de/api/v4/events?after=x&page=2"
+        page2 = f"{BASE}/api/v4/events?after=x&page=2"
 
         def fake(url, token, with_headers=False):
             self.calls.append(url)
@@ -184,7 +187,7 @@ class EventsPaginationTest(unittest.TestCase):
             return [], {"Link": f'<{page2}>; rel="next"'}
 
         prgauge.gitlab_request = fake
-        events = list(prgauge.gitlab_events(NOW, "token"))
+        events = list(prgauge.gitlab_events(NOW, BASE, "token"))
         self.assertEqual(len(events), 1)
         self.assertEqual(len(self.calls), 2)
 
@@ -194,9 +197,89 @@ class EventsPaginationTest(unittest.TestCase):
             return [], {"Link": ""}
 
         prgauge.gitlab_request = fake
-        list(prgauge.gitlab_events(NOW, "token"))
+        list(prgauge.gitlab_events(NOW, BASE, "token"))
         expected = (NOW - timedelta(days=366)).date().isoformat()
         self.assertTrue(self.calls[0].endswith(f"after={expected}&per_page=100&sort=desc"))
+
+
+
+class EnvTest(unittest.TestCase):
+    def test_parse_env_reads_keys_and_skips_noise(self):
+        text = """
+# comment
+GITLAB_URL=https://gitlab.example/
+GITLAB_TOKEN_FILE=~/.config/prgauge/token
+export GH_USER=someone
+   spaced = value with spaces
+QUOTED="quoted value"
+SINGLE='single value'
+NOEQUALS
+"""
+        values = prgauge.parse_env(text)
+        self.assertEqual(values["GITLAB_URL"], "https://gitlab.example/")
+        self.assertEqual(values["GITLAB_TOKEN_FILE"], "~/.config/prgauge/token")
+        self.assertEqual(values["GH_USER"], "someone")
+        self.assertEqual(values["spaced"], "value with spaces")
+        self.assertEqual(values["QUOTED"], "quoted value")
+        self.assertEqual(values["SINGLE"], "single value")
+        self.assertNotIn("NOEQUALS", values)
+
+    def test_load_env_does_not_override_the_real_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp, "env")
+            path.write_text("PRGAUGE_TEST_KEY=from-file\n", encoding="utf-8")
+            os.environ["PRGAUGE_ENV"] = str(path)
+            os.environ["PRGAUGE_TEST_KEY"] = "from-env"
+            try:
+                prgauge.load_env()
+                self.assertEqual(os.environ["PRGAUGE_TEST_KEY"], "from-env")
+            finally:
+                del os.environ["PRGAUGE_ENV"]
+                del os.environ["PRGAUGE_TEST_KEY"]
+
+    def test_load_env_fills_missing_values_from_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp, "env")
+            path.write_text("PRGAUGE_OTHER_KEY=from-file\n", encoding="utf-8")
+            os.environ["PRGAUGE_ENV"] = str(path)
+            os.environ.pop("PRGAUGE_OTHER_KEY", None)
+            try:
+                prgauge.load_env()
+                self.assertEqual(os.environ["PRGAUGE_OTHER_KEY"], "from-file")
+            finally:
+                del os.environ["PRGAUGE_ENV"]
+                del os.environ["PRGAUGE_OTHER_KEY"]
+
+
+class GitlabConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.saved = {k: os.environ.pop(k, None) for k in
+                      ("GITLAB_URL", "GITLAB_TOKEN", "GITLAB_TOKEN_FILE")}
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def test_token_can_come_from_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = pathlib.Path(tmp, "token")
+            token_file.write_text("secret\n", encoding="utf-8")
+            os.environ["GITLAB_URL"] = "https://gitlab.example/"
+            os.environ["GITLAB_TOKEN_FILE"] = str(token_file)
+            self.assertEqual(
+                prgauge.gitlab_config(), ("https://gitlab.example", "secret")
+            )
+
+    def test_nothing_configured_is_not_an_error(self):
+        self.assertEqual(prgauge.gitlab_config(), ("", ""))
+
+    def test_token_wins_over_token_file(self):
+        os.environ["GITLAB_TOKEN"] = "direct"
+        os.environ["GITLAB_TOKEN_FILE"] = "/does/not/exist"
+        self.assertEqual(prgauge.gitlab_config()[1], "direct")
 
 
 if __name__ == "__main__":
