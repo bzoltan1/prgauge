@@ -255,13 +255,72 @@ class GitlabConfigTest(unittest.TestCase):
     def setUp(self):
         self.saved = {k: os.environ.pop(k, None) for k in
                       ("GITLAB_URL", "GITLAB_TOKEN", "GITLAB_TOKEN_FILE", "GITLAB_USER")}
+        self.original_glab = prgauge.glab_config
+        prgauge.glab_config = lambda key, host: ""
 
     def tearDown(self):
+        prgauge.glab_config = self.original_glab
         for key, value in self.saved.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+    def test_glab_provides_host_and_token(self):
+        values = {"host": "gitlab.example", "api_protocol": "https", "token": "from-glab"}
+        prgauge.glab_config = lambda key, host: values.get(key, "")
+        self.assertEqual(
+            prgauge.gitlab_config(), ("https://gitlab.example", "from-glab", "")
+        )
+
+    def test_glab_protocol_falls_back_to_https(self):
+        values = {"host": "gitlab.example", "token": "from-glab"}
+        prgauge.glab_config = lambda key, host: values.get(key, "")
+        self.assertEqual(prgauge.gitlab_config()[0], "https://gitlab.example")
+
+    def test_glab_token_is_looked_up_for_the_configured_url(self):
+        seen = []
+
+        def fake(key, host):
+            seen.append((key, host))
+            return {"token": "from-glab"}.get(key, "")
+
+        prgauge.glab_config = fake
+        os.environ["GITLAB_URL"] = "https://gitlab.example/"
+        self.assertEqual(
+            prgauge.gitlab_config(), ("https://gitlab.example", "from-glab", "")
+        )
+        self.assertEqual(seen, [("token", "gitlab.example")])
+
+    def test_token_file_wins_over_glab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = pathlib.Path(tmp, "token")
+            token_file.write_text("secret\n", encoding="utf-8")
+            os.environ["GITLAB_URL"] = "https://gitlab.example"
+            os.environ["GITLAB_TOKEN_FILE"] = str(token_file)
+            prgauge.glab_config = lambda key, host: "from-glab"
+            self.assertEqual(prgauge.gitlab_config()[1], "secret")
+
+    def test_real_glab_config_missing_binary_is_empty(self):
+        original = prgauge.subprocess.run
+        prgauge.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError())
+        try:
+            self.assertEqual(self.original_glab("token", "gitlab.example"), "")
+        finally:
+            prgauge.subprocess.run = original
+
+    def test_real_glab_config_reads_stdout(self):
+        original = prgauge.subprocess.run
+
+        class Proc:
+            returncode = 0
+            stdout = "value\n"
+
+        prgauge.subprocess.run = lambda *a, **k: Proc()
+        try:
+            self.assertEqual(self.original_glab("token", "gitlab.example"), "value")
+        finally:
+            prgauge.subprocess.run = original
 
     def test_token_can_come_from_a_file(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -199,6 +199,19 @@ def gitlab(now, base, token, username=""):
     return summarize(events, now, me, lambda key: mr_author(key, base, token, cache))
 
 
+def glab_config(key, host):
+    cmd = ["glab", "config", "get", key]
+    if host:
+        cmd += ["--host", host]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError:
+        return ""
+    if proc.returncode:
+        return ""
+    return proc.stdout.strip()
+
+
 def gitlab_config():
     base = os.environ.get("GITLAB_URL", "").rstrip("/")
     token = os.environ.get("GITLAB_TOKEN", "")
@@ -206,6 +219,13 @@ def gitlab_config():
     username = os.environ.get("GITLAB_USER", "").strip()
     if not token and token_file:
         token = Path(token_file).expanduser().read_text(encoding="utf-8").strip()
+    host = base.split("://", 1)[-1].split("/", 1)[0] if base else ""
+    if not base:
+        host = glab_config("host", "")
+        if host:
+            base = f"{glab_config('api_protocol', host) or 'https'}://{host}"
+    if not token and base:
+        token = glab_config("token", host)
     return base, token, username
 
 

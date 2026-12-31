@@ -39,6 +39,8 @@ The table goes to stdout and the explanation goes to stderr, so
 ## Requirements
 
 - `gh`, logged in (`gh auth login`)
+- optional: `glab`, logged in, to supply the GitLab host and token when the
+  `.env` does not
 - Python 3.9 or newer, nothing outside the standard library
 
 ## Configuration
@@ -58,8 +60,14 @@ keys the environment does not already set are used:
 | `GH_USER` | GitHub login to report on, defaults to the account `gh` is logged in as |
 | `GITLAB_USER` | GitLab username to report on, defaults to the token owner |
 
-GitLab is skipped when `GITLAB_URL` or the token is missing. Setting only one of
-them is an error and exits 1. Keep the token file readable by you alone:
+If `GITLAB_URL` is unset, the default host from `glab config get host` is used,
+with the protocol from `glab config get api_protocol` (default `https`). If no
+token is set, the token is read from `glab config get token --host <host>`. An
+explicit `GITLAB_TOKEN` or `GITLAB_TOKEN_FILE` wins over glab.
+
+GitLab is skipped when neither `.env` nor glab provides a host or a token.
+Having only one of host and token is an error and exits 1. Keep the token file
+readable by you alone:
 
 ```
 chmod 600 ~/.config/prgauge/.env
