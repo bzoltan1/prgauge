@@ -1,74 +1,74 @@
 # prgauge
 
-How many pull requests did I create, and how many did I review, over the last
-day / week / month / year?
+How many pull requests did I create, and how many did I review, in the last day,
+week, month or year?
 
-Queries two forges:
+It asks two forges:
 
-- **GitHub** — one GraphQL `contributionsCollection` query with four windows
-  (created PRs, submitted reviews) via `gh`.
-- **GitLab** (gitlab.suse.de) — paginates your own events for the year and
-  buckets them. "Reviewed" means distinct merge requests **by other people**
-  that you commented on (including diff and discussion notes), approved or
-  closed.
+- GitHub: one GraphQL `contributionsCollection` query covers all four windows
+  and returns the PRs you created plus the reviews you submitted.
+- GitLab (gitlab.suse.de): reads your own events for the year and sorts them
+  into the four windows. A review there is a merge request by someone else that
+  you commented on (thread, diff or discussion note), approved or closed.
 
 ## Example
 
 ```
 $ prgauge
-PR activity, rolling windows ending 2026-12-31T08:50:34Z
+PRs created and reviewed as of 2026-12-31T08:50:34Z
 
 forge     window       created  reviewed
-GitHub    day           5        10
-GitHub    week         13        66
-GitHub    month        20        70
-GitHub    year        224       142
-GitLab    day           0         0
-GitLab    week          0         0
-GitLab    month         0         2
-GitLab    year         25         6
+GitHub    day                5        10
+GitHub    week              13        66
+GitHub    month             20        70
+GitHub    year             224       142
+GitLab    day                0         0
+GitLab    week               0         0
+GitLab    month              0         2
+GitLab    year              25         6
 
-TOTAL     day           5        10
-TOTAL     week         13        66
-TOTAL     month        20        72
-TOTAL     year        249       148
+TOTAL     day                5        10
+TOTAL     week              13        66
+TOTAL     month             20        72
+TOTAL     year             249       148
 ```
 
-The table goes to stdout; the notes below it go to stderr, so
-`prgauge | your-parser` sees only the numbers.
+The table goes to stdout and the explanation goes to stderr, so
+`prgauge | your-parser` only sees numbers.
 
 ## Requirements
 
-- `gh` (authenticated: `gh auth login`)
-- Python 3.9+ (stdlib only)
-- GitLab token: `GITLAB_TOKEN` in the environment, or a plain-text token file
-  at the path named by `TOKEN_FILE` at the top of the script.
-- `GH_USER` (optional) selects the GitHub account; it defaults to the login
-  set in the script.
+- `gh`, logged in (`gh auth login`)
+- Python 3.9 or newer, nothing outside the standard library
+- A GitLab token, either in `GITLAB_TOKEN` or as plain text in the file named by
+  `TOKEN_FILE` at the top of the script
+- `GH_USER` if the GitHub login in the script is not the one you want
 
-## Behaviour and caveats
+## How it counts
 
-- Windows are **rolling** (1, 7, 30, 365 days back from now), not
+- Windows are rolling: 1, 7, 30 and 365 days back from now, not
   calendar-aligned.
-- **GitHub** counts *submitted reviews* — approve, request changes, or a
-  comment-verdict review. Plain comments in a PR's conversation thread are not
-  counted, because GitHub's search API cannot filter them by date, and
-  self-reviews are not a thing on GitHub.
-- **GitLab** counts distinct merge requests per window, so ten comments on one
-  MR count once. Your own merge requests are excluded: answering a reviewer on
-  your MR is not a review, and neither is closing your own superseded MR.
-  Pushes, issues and wiki edits are ignored.
-- The GitLab API documentation currently claims the user-events endpoint does
-  not return merge request events, while in practice it does. If that changes,
-  the tool reports no merge request events on stderr rather than silently
+- GitHub counts submitted reviews: approve, request changes, or a review whose
+  verdict is only a comment. A plain comment in the PR thread does not count,
+  because the search API cannot filter those by date. GitHub has no
+  self-review, so there is nothing to skip.
+- GitLab counts distinct merge requests per window, so ten comments on one MR
+  count once. Your own MRs are skipped: answering a reviewer on your own MR, or
+  closing your own superseded one, is not a review. Pushes, issues and wiki
+  edits are ignored.
+
+## Caveats
+
+- The GitLab docs say the user-events endpoint does not return merge request
+  events. It does. If that ever changes, the tool says so on stderr instead of
   printing zeros.
-- If a configured forge fails, its real error goes to stderr, the other forge
-  is still reported, and the exit code is 1. A forge that is not configured is
-  not an error.
-- GitHub's `contributionsCollection` caps a window at one year, which is why
-  "year" is 365 days.
-- The GitLab path takes ~10 s: paginated events plus one author lookup per
-  reviewed merge request.
+- When a configured forge fails you get its real error on stderr, the other
+  forge's rows, and exit code 1. A forge you did not configure is not a
+  failure.
+- GitHub caps a `contributionsCollection` at one year, which is why the year
+  window is 365 days.
+- The GitLab half takes about 10 seconds: the events come in pages, and every
+  reviewed merge request needs an author lookup.
 
 ## Tests
 
