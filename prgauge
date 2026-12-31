@@ -9,10 +9,17 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-WINDOWS = [("last day", 1), ("last week", 7), ("last month", 30), ("last year", 365)]
 GITLAB = "https://gitlab.suse.de"
-GITLAB_ACTIONS = {"approved", "closed", "commented on", "declined"}
+REVIEW_ACTIONS = {"approved", "closed", "declined"}
+NOTE_TARGETS = {"Note", "DiffNote", "DiscussionNote"}
 TOKEN_FILE = os.path.expanduser("~/.config/opencode/secrets/gitlab_suse_de.token")
+
+WINDOWS = [
+    ("last day", 1, "last_day"),
+    ("last week", 7, "last_week"),
+    ("last month", 30, "last_month"),
+    ("last year", 365, "last_year"),
+]
 
 
 def iso(dt):
@@ -23,15 +30,23 @@ def parse(ts):
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def bucket(buckets, key, when, now):
+    for name, days, _ in WINDOWS:
+        if when >= now - timedelta(days=days):
+            buckets[name].add(key)
+
+
 def github(now):
     parts = []
-    for name, days in WINDOWS:
-        alias = "_".join(name.split())
+    for name, days, alias in WINDOWS:
         parts.append(
             f'{alias}: contributionsCollection(from: "{iso(now - timedelta(days=days))}", '
             f'to: "{iso(now)}") {{ totalPullRequestContributions totalPullRequestReviewContributions }}'
         )
-    query = 'query { user(login: "%s") { %s } }' % (os.environ.get("GH_USER", "bzoltan1"), " ".join(parts))
+    query = 'query { user(login: "%s") { %s } }' % (
+        os.environ.get("GH_USER", "bzoltan1"),
+        " ".join(parts),
+    )
     out = subprocess.run(
         ["gh", "api", "graphql", "-f", f"query={query}"],
         capture_output=True, text=True, check=True,
@@ -42,11 +57,46 @@ def github(now):
     user = data["data"]["user"]
     return {
         name: (
-            user["_".join(name.split())]["totalPullRequestContributions"],
-            user["_".join(name.split())]["totalPullRequestReviewContributions"],
+            user[alias]["totalPullRequestContributions"],
+            user[alias]["totalPullRequestReviewContributions"],
         )
-        for name, _ in WINDOWS
+        for name, _, alias in WINDOWS
     }
+
+
+def created_key(ev):
+    if ev.get("action_name") in ("opened", "created") and ev.get("target_type") == "MergeRequest":
+        return (ev["project_id"], ev["target_iid"])
+    return None
+
+
+def reviewed_key(ev):
+    action = ev.get("action_name")
+    if action in REVIEW_ACTIONS and ev.get("target_type") == "MergeRequest":
+        return (ev["project_id"], ev["target_iid"])
+    if action == "commented on" and ev.get("target_type") in NOTE_TARGETS:
+        note = ev.get("note") or {}
+        if note.get("noteable_type") == "MergeRequest":
+            return (ev["project_id"], note["noteable_iid"])
+    return None
+
+
+def summarize(events, now, me, author_of):
+    created = {name: set() for name, _, _ in WINDOWS}
+    reviewed = {name: set() for name, _, _ in WINDOWS}
+    for ev in events:
+        when = parse(ev["created_at"])
+        key = created_key(ev)
+        if key:
+            bucket(created, key, when, now)
+            continue
+        key = reviewed_key(ev)
+        if not key:
+            continue
+        if author_of(key) == me:
+            continue
+        bucket(reviewed, key, when, now)
+    return {name: (len(created[name]), len(reviewed[name])) for name, _, _ in WINDOWS}
 
 
 def gitlab_request(path, token):
@@ -55,51 +105,38 @@ def gitlab_request(path, token):
         return json.load(resp)
 
 
+def mr_author(key, token, cache):
+    if key not in cache:
+        project, iid = key
+        cache[key] = gitlab_request(
+            f"/api/v4/projects/{project}/merge_requests/{iid}", token
+        )["author"]["id"]
+    return cache[key]
+
+
 def gitlab(now, token):
-    created = {name: set() for name, _ in WINDOWS}
-    reviewed = {name: set() for name, _ in WINDOWS}
-    oldest = now - timedelta(days=max(d for _, d in WINDOWS))
+    me = gitlab_request("/api/v4/user", token)["id"]
+    oldest = now - timedelta(days=max(d for _, d, _ in WINDOWS))
     after = iso(oldest)
+    events = []
     page = 1
     while page <= 50:
         q = urllib.parse.urlencode(
             {"after": after, "per_page": 100, "page": page, "sort": "desc"}
         )
-        events = gitlab_request(f"/api/v4/events?{q}", token)
-        if not events:
+        batch = gitlab_request(f"/api/v4/events?{q}", token)
+        if not batch:
             break
-        for ev in events:
-            when = parse(ev["created_at"])
-            action = ev.get("action_name")
-            if action in ("opened", "created") and ev.get("target_type") == "MergeRequest":
-                key = (ev["project_id"], ev["target_iid"])
-                for name, days in WINDOWS:
-                    if when >= now - timedelta(days=days):
-                        created[name].add(key)
-            elif action in GITLAB_ACTIONS and ev.get("target_type") == "MergeRequest":
-                key = (ev["project_id"], ev["target_iid"])
-                for name, days in WINDOWS:
-                    if when >= now - timedelta(days=days):
-                        reviewed[name].add(key)
-            elif (
-                action == "commented on"
-                and (ev.get("note") or {}).get("noteable_type") == "MergeRequest"
-            ):
-                key = (ev["project_id"], ev["note"]["noteable_iid"])
-                for name, days in WINDOWS:
-                    if when >= now - timedelta(days=days):
-                        reviewed[name].add(key)
-        if len(events) < 100:
+        events.extend(batch)
+        if len(batch) < 100:
             break
         page += 1
-    return {
-        name: (len(created[name]), len(reviewed[name])) for name, _ in WINDOWS
-    }
+    cache = {}
+    return summarize(events, now, me, lambda key: mr_author(key, token, cache))
 
 
 def main():
     now = datetime.now(timezone.utc)
-    rows = []
     gh = gl = None
     try:
         gh = github(now)
@@ -119,12 +156,12 @@ def main():
     for label, data in (("GitHub", gh), ("GitLab", gl)):
         if data is None:
             continue
-        for name, _ in WINDOWS:
+        for name, _, _ in WINDOWS:
             c, r = data[name]
             print(f"{label:<10}{name:<12}{c:>8}{r:>10}")
     if gh and gl:
         print()
-        for name, _ in WINDOWS:
+        for name, _, _ in WINDOWS:
             c = gh[name][0] + gl[name][0]
             r = gh[name][1] + gl[name][1]
             print(f"{'TOTAL':<10}{name:<12}{c:>8}{r:>10}")
@@ -132,7 +169,8 @@ def main():
         "\nreviewed = PRs/MRs I commented on, approved, requested changes on or"
         "\nclosed. GitHub counts submitted reviews (approve / request changes /"
         "\ncomment verdicts); plain thread comments and plain wiki/code comments"
-        "\nare not counted there. GitLab counts distinct MRs per window."
+        "\nare not counted there. GitLab counts distinct merge requests by other"
+        "\npeople per window; your own merge requests are excluded."
     )
 
 
