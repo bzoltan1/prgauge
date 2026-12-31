@@ -41,9 +41,10 @@ The table goes to stdout; the notes below it go to stderr, so
 
 - `gh` (authenticated: `gh auth login`)
 - Python 3.9+ (stdlib only)
-- GitLab token: `GITLAB_TOKEN` in the environment, or a file at
-  `~/.config/opencode/secrets/gitlab_suse_de.token`
-- `GH_USER` (default `bzoltan1`) selects the GitHub account.
+- GitLab token: `GITLAB_TOKEN` in the environment, or a plain-text token file
+  at the path named by `TOKEN_FILE` at the top of the script.
+- `GH_USER` (optional) selects the GitHub account; it defaults to the login
+  set in the script.
 
 ## Behaviour and caveats
 
