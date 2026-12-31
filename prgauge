@@ -16,12 +16,7 @@ NOTE_TARGETS = {"Note", "DiffNote", "DiscussionNote"}
 MAX_PAGES = 60
 TOKEN_FILE = Path("~/.config/opencode/secrets/gitlab_suse_de.token").expanduser()
 
-WINDOWS = [
-    ("last day", 1, "last_day"),
-    ("last week", 7, "last_week"),
-    ("last month", 30, "last_month"),
-    ("last year", 365, "last_year"),
-]
+WINDOWS = [("day", 1), ("week", 7), ("month", 30), ("year", 365)]
 
 
 def iso(dt):
@@ -34,16 +29,16 @@ def parse(ts):
 
 
 def bucket(buckets, key, when, now):
-    for name, days, _ in WINDOWS:
+    for name, days in WINDOWS:
         if when >= now - timedelta(days=days):
             buckets[name].add(key)
 
 
 def github(now):
     parts = []
-    for name, days, alias in WINDOWS:
+    for name, days in WINDOWS:
         parts.append(
-            f'{alias}: contributionsCollection(from: "{iso(now - timedelta(days=days))}", '
+            f'{name}: contributionsCollection(from: "{iso(now - timedelta(days=days))}", '
             f'to: "{iso(now)}") {{ totalPullRequestContributions totalPullRequestReviewContributions }}'
         )
     query = 'query { user(login: "%s") { %s } }' % (
@@ -64,10 +59,10 @@ def github(now):
     user = data["data"]["user"]
     return {
         name: (
-            user[alias]["totalPullRequestContributions"],
-            user[alias]["totalPullRequestReviewContributions"],
+            user[name]["totalPullRequestContributions"],
+            user[name]["totalPullRequestReviewContributions"],
         )
-        for name, _, alias in WINDOWS
+        for name, _ in WINDOWS
     }
 
 
@@ -89,8 +84,8 @@ def reviewed_key(ev):
 
 
 def summarize(events, now, me, author_of):
-    created = {name: set() for name, _, _ in WINDOWS}
-    reviewed = {name: set() for name, _, _ in WINDOWS}
+    created = {name: set() for name, _ in WINDOWS}
+    reviewed = {name: set() for name, _ in WINDOWS}
     for ev in events:
         when = parse(ev["created_at"])
         key = created_key(ev)
@@ -103,7 +98,7 @@ def summarize(events, now, me, author_of):
         if author_of(key) == me:
             continue
         bucket(reviewed, key, when, now)
-    return {name: (len(created[name]), len(reviewed[name])) for name, _, _ in WINDOWS}
+    return {name: (len(created[name]), len(reviewed[name])) for name, _ in WINDOWS}
 
 
 def gitlab_request(path, token, with_headers=False):
@@ -125,7 +120,7 @@ def mr_author(key, token, cache):
 
 
 def gitlab_events(now, token):
-    oldest = now - timedelta(days=max(d for _, d, _ in WINDOWS) + 1)
+    oldest = now - timedelta(days=max(days for _, days in WINDOWS) + 1)
     url = f"/api/v4/events?after={oldest.date().isoformat()}&per_page=100&sort=desc"
     pages = 0
     while url:
@@ -180,12 +175,12 @@ def main():
     for label, data in (("GitHub", gh), ("GitLab", gl)):
         if data is None:
             continue
-        for name, _, _ in WINDOWS:
+        for name, _ in WINDOWS:
             c, r = data[name]
             print(f"{label:<10}{name:<12}{c:>8}{r:>10}")
     if gh and gl:
         print()
-        for name, _, _ in WINDOWS:
+        for name, _ in WINDOWS:
             c = gh[name][0] + gl[name][0]
             r = gh[name][1] + gl[name][1]
             print(f"{'TOTAL':<10}{name:<12}{c:>8}{r:>10}")

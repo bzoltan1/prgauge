@@ -57,19 +57,19 @@ class BucketTest(unittest.TestCase):
             mr_event("approved", iid=4, delta=timedelta(days=100)),
         ]
         counts = summarize(events)
-        self.assertEqual(counts["last day"][1], 1)
-        self.assertEqual(counts["last week"][1], 2)
-        self.assertEqual(counts["last month"][1], 3)
-        self.assertEqual(counts["last year"][1], 4)
+        self.assertEqual(counts["day"][1], 1)
+        self.assertEqual(counts["week"][1], 2)
+        self.assertEqual(counts["month"][1], 3)
+        self.assertEqual(counts["year"][1], 4)
 
     def test_event_exactly_on_the_boundary_counts(self):
         counts = summarize([mr_event("approved", delta=timedelta(days=7))])
-        self.assertEqual(counts["last week"][1], 1)
-        self.assertEqual(counts["last day"][1], 0)
+        self.assertEqual(counts["week"][1], 1)
+        self.assertEqual(counts["day"][1], 0)
 
     def test_event_older_than_a_year_is_dropped(self):
         counts = summarize([mr_event("approved", delta=timedelta(days=366))])
-        self.assertEqual(counts["last year"][1], 0)
+        self.assertEqual(counts["year"][1], 0)
 
 
 class CreatedKeyTest(unittest.TestCase):
@@ -114,42 +114,42 @@ class SelfMergeRequestTest(unittest.TestCase):
     def test_comments_on_own_merge_requests_are_not_reviews(self):
         events = [note_event(iid=11), note_event(iid=12, note_type="DiffNote")]
         counts = summarize(events, authors={(743, 11): ME, (743, 12): ME})
-        self.assertEqual(counts["last year"][1], 0)
+        self.assertEqual(counts["year"][1], 0)
 
     def test_closing_own_merge_request_is_not_a_review(self):
         counts = summarize([mr_event("closed", iid=13)], authors={(743, 13): ME})
-        self.assertEqual(counts["last year"][1], 0)
+        self.assertEqual(counts["year"][1], 0)
 
     def test_closing_someone_elses_merge_request_is_a_review(self):
         counts = summarize([mr_event("closed", iid=14)], authors={(743, 14): 7})
-        self.assertEqual(counts["last year"][1], 1)
+        self.assertEqual(counts["year"][1], 1)
 
     def test_own_merge_requests_still_count_as_created(self):
         counts = summarize([mr_event("opened", iid=15)], authors={(743, 15): ME})
-        self.assertEqual(counts["last year"][0], 1)
+        self.assertEqual(counts["year"][0], 1)
 
 
 class DedupeTest(unittest.TestCase):
     def test_many_comments_on_one_merge_request_count_once(self):
         events = [note_event(iid=16, delta=timedelta(hours=i)) for i in (1, 2, 3, 4)]
         counts = summarize(events)
-        self.assertEqual(counts["last day"][1], 1)
+        self.assertEqual(counts["day"][1], 1)
 
     def test_the_same_merge_request_counts_once_per_window(self):
         events = [note_event(iid=17, delta=timedelta(days=d)) for d in (2, 20)]
         counts = summarize(events)
-        self.assertEqual(counts["last week"][1], 1)
-        self.assertEqual(counts["last month"][1], 1)
-        self.assertEqual(counts["last year"][1], 1)
+        self.assertEqual(counts["week"][1], 1)
+        self.assertEqual(counts["month"][1], 1)
+        self.assertEqual(counts["year"][1], 1)
 
     def test_same_iid_in_different_projects_is_two_merge_requests(self):
         events = [note_event(iid=18), note_event(iid=18)]
         events[1]["project_id"] = 999
-        self.assertEqual(summarize(events)["last year"][1], 2)
+        self.assertEqual(summarize(events)["year"][1], 2)
 
     def test_unresolved_author_is_counted_not_dropped(self):
         counts = summarize([note_event(iid=19)], authors={(743, 19): None})
-        self.assertEqual(counts["last year"][1], 1)
+        self.assertEqual(counts["year"][1], 1)
 
 
 class ParseTest(unittest.TestCase):

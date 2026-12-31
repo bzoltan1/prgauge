@@ -7,7 +7,7 @@ Queries two forges:
 
 - **GitHub** — one GraphQL `contributionsCollection` query with four windows
   (created PRs, submitted reviews) via `gh`.
-- **GitLab** (gitlab.suse.de) — paginates your own events for the last year and
+- **GitLab** (gitlab.suse.de) — paginates your own events for the year and
   buckets them. "Reviewed" means distinct merge requests **by other people**
   that you commented on (including diff and discussion notes), approved or
   closed.
@@ -19,19 +19,19 @@ $ prgauge
 PR activity, rolling windows ending 2026-12-31T08:50:34Z
 
 forge     window       created  reviewed
-GitHub    last day           5        10
-GitHub    last week         13        66
-GitHub    last month        20        70
-GitHub    last year        224       142
-GitLab    last day           0         0
-GitLab    last week          0         0
-GitLab    last month         0         2
-GitLab    last year         25         6
+GitHub    day           5        10
+GitHub    week         13        66
+GitHub    month        20        70
+GitHub    year        224       142
+GitLab    day           0         0
+GitLab    week          0         0
+GitLab    month         0         2
+GitLab    year         25         6
 
-TOTAL     last day           5        10
-TOTAL     last week         13        66
-TOTAL     last month        20        72
-TOTAL     last year        249       148
+TOTAL     day           5        10
+TOTAL     week         13        66
+TOTAL     month        20        72
+TOTAL     year        249       148
 ```
 
 The table goes to stdout; the notes below it go to stderr, so
@@ -65,7 +65,7 @@ The table goes to stdout; the notes below it go to stderr, so
   is still reported, and the exit code is 1. A forge that is not configured is
   not an error.
 - GitHub's `contributionsCollection` caps a window at one year, which is why
-  "last year" is 365 days.
+  "year" is 365 days.
 - The GitLab path takes ~10 s: paginated events plus one author lookup per
   reviewed merge request.
 
