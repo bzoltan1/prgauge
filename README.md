@@ -1,4 +1,4 @@
-# pr-activity
+# prgauge
 
 How many pull requests did I create, and how many did I review, over the last
 day / week / month / year?
@@ -14,7 +14,7 @@ Queries two forges:
 ## Example
 
 ```
-$ pr-activity
+$ prgauge
 PR activity, rolling windows ending 2026-12-31T08:40:21Z
 
 forge     window       created  reviewed
@@ -60,7 +60,7 @@ reports.
 ## Install
 
 ```
-install -Dm755 pr-activity ~/.local/bin/pr-activity
+install -Dm755 prgauge ~/.local/bin/prgauge
 ```
 
 ## License
