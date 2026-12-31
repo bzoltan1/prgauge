@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Count pull requests created and reviewed in rolling windows, GitHub + GitLab."""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+WINDOWS = [("last day", 1), ("last week", 7), ("last month", 30), ("last year", 365)]
+GITLAB = "https://gitlab.suse.de"
+GITLAB_ACTIONS = {"approved", "closed", "commented on", "declined"}
+TOKEN_FILE = os.path.expanduser("~/.config/opencode/secrets/gitlab_suse_de.token")
+
+
+def iso(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def github(now):
+    parts = []
+    for name, days in WINDOWS:
+        alias = "_".join(name.split())
+        parts.append(
+            f'{alias}: contributionsCollection(from: "{iso(now - timedelta(days=days))}", '
+            f'to: "{iso(now)}") {{ totalPullRequestContributions totalPullRequestReviewContributions }}'
+        )
+    query = 'query { user(login: "%s") { %s } }' % (os.environ.get("GH_USER", "bzoltan1"), " ".join(parts))
+    out = subprocess.run(
+        ["gh", "api", "graphql", "-f", f"query={query}"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    data = json.loads(out)
+    if "errors" in data:
+        raise RuntimeError(data["errors"][0].get("message", "graphql error"))
+    user = data["data"]["user"]
+    return {
+        name: (
+            user["_".join(name.split())]["totalPullRequestContributions"],
+            user["_".join(name.split())]["totalPullRequestReviewContributions"],
+        )
+        for name, _ in WINDOWS
+    }
+
+
+def gitlab_request(path, token):
+    req = urllib.request.Request(GITLAB + path, headers={"PRIVATE-TOKEN": token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)
+
+
+def gitlab(now, token):
+    created = {name: set() for name, _ in WINDOWS}
+    reviewed = {name: set() for name, _ in WINDOWS}
+    oldest = now - timedelta(days=max(d for _, d in WINDOWS))
+    after = iso(oldest)
+    page = 1
+    while page <= 50:
+        q = urllib.parse.urlencode(
+            {"after": after, "per_page": 100, "page": page, "sort": "desc"}
+        )
+        events = gitlab_request(f"/api/v4/events?{q}", token)
+        if not events:
+            break
+        for ev in events:
+            when = parse(ev["created_at"])
+            action = ev.get("action_name")
+            if action in ("opened", "created") and ev.get("target_type") == "MergeRequest":
+                key = (ev["project_id"], ev["target_iid"])
+                for name, days in WINDOWS:
+                    if when >= now - timedelta(days=days):
+                        created[name].add(key)
+            elif action in GITLAB_ACTIONS and ev.get("target_type") == "MergeRequest":
+                key = (ev["project_id"], ev["target_iid"])
+                for name, days in WINDOWS:
+                    if when >= now - timedelta(days=days):
+                        reviewed[name].add(key)
+            elif (
+                action == "commented on"
+                and (ev.get("note") or {}).get("noteable_type") == "MergeRequest"
+            ):
+                key = (ev["project_id"], ev["note"]["noteable_iid"])
+                for name, days in WINDOWS:
+                    if when >= now - timedelta(days=days):
+                        reviewed[name].add(key)
+        if len(events) < 100:
+            break
+        page += 1
+    return {
+        name: (len(created[name]), len(reviewed[name])) for name, _ in WINDOWS
+    }
+
+
+def main():
+    now = datetime.now(timezone.utc)
+    rows = []
+    gh = gl = None
+    try:
+        gh = github(now)
+    except Exception as exc:
+        print(f"github: {exc}", file=sys.stderr)
+    token = os.environ.get("GITLAB_TOKEN")
+    if not token and os.path.exists(TOKEN_FILE):
+        token = open(TOKEN_FILE).read().strip()
+    if token:
+        try:
+            gl = gitlab(now, token)
+        except Exception as exc:
+            print(f"gitlab: {exc}", file=sys.stderr)
+
+    print(f"PR activity, rolling windows ending {iso(now)}\n")
+    print(f"{'forge':<10}{'window':<12}{'created':>8}{'reviewed':>10}")
+    for label, data in (("GitHub", gh), ("GitLab", gl)):
+        if data is None:
+            continue
+        for name, _ in WINDOWS:
+            c, r = data[name]
+            print(f"{label:<10}{name:<12}{c:>8}{r:>10}")
+    if gh and gl:
+        print()
+        for name, _ in WINDOWS:
+            c = gh[name][0] + gl[name][0]
+            r = gh[name][1] + gl[name][1]
+            print(f"{'TOTAL':<10}{name:<12}{c:>8}{r:>10}")
+    print(
+        "\nreviewed = PRs/MRs I commented on, approved, requested changes on or"
+        "\nclosed. GitHub counts submitted reviews (approve / request changes /"
+        "\ncomment verdicts); plain thread comments and plain wiki/code comments"
+        "\nare not counted there. GitLab counts distinct MRs per window."
+    )
+
+
+if __name__ == "__main__":
+    main()
