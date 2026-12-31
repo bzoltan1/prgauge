@@ -7,7 +7,7 @@ It asks two forges:
 
 - GitHub: one GraphQL `contributionsCollection` query covers all four windows
   and returns the PRs you created plus the reviews you submitted.
-- GitLab (gitlab.suse.de): reads your own events for the year and sorts them
+- GitLab: reads your own events for the year and sorts them
   into the four windows. A review there is a merge request by someone else that
   you commented on (thread, diff or discussion note), approved or closed.
 
@@ -40,9 +40,29 @@ The table goes to stdout and the explanation goes to stderr, so
 
 - `gh`, logged in (`gh auth login`)
 - Python 3.9 or newer, nothing outside the standard library
-- A GitLab token, either in `GITLAB_TOKEN` or as plain text in the file named by
-  `TOKEN_FILE` at the top of the script
-- `GH_USER` if the GitHub login in the script is not the one you want
+
+## Configuration
+
+Put the settings in a `.env` file. The first one found wins, and inside it only
+keys the environment does not already set are used:
+
+1. `$PRGAUGE_ENV`
+2. `./.env`
+3. `~/.config/prgauge/.env`
+
+| key | meaning |
+| --- | --- |
+| `GITLAB_URL` | base URL of your GitLab, for example `https://gitlab.example.com` |
+| `GITLAB_TOKEN` | the token itself |
+| `GITLAB_TOKEN_FILE` | path to a file holding the token, `GITLAB_TOKEN` wins over it |
+| `GH_USER` | GitHub login to report on, defaults to the account `gh` is logged in as |
+
+GitLab is skipped when `GITLAB_URL` or the token is missing. Setting only one of
+them is an error and exits 1. Keep the token file readable by you alone:
+
+```
+chmod 600 ~/.config/prgauge/.env
+```
 
 ## How it counts
 
