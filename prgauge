@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count pull requests created and reviewed in rolling windows, GitHub + GitLab."""
+"""Count the pull requests I created and reviewed, on GitHub and GitLab."""
 
 import json
 import os
@@ -127,8 +127,8 @@ def gitlab_events(now, token):
         pages += 1
         if pages > MAX_PAGES:
             print(
-                f"gitlab: stopped after {MAX_PAGES} pages of events;"
-                " counts may be incomplete",
+                f"gitlab: stopped after {MAX_PAGES} pages, so the counts"
+                " may be low",
                 file=sys.stderr,
             )
             break
@@ -143,8 +143,8 @@ def gitlab(now, token):
     events = list(gitlab_events(now, token))
     if not any(created_key(ev) or reviewed_key(ev) for ev in events):
         print(
-            "gitlab: no merge request events returned; the events API may have"
-            " changed and counts are meaningless",
+            "gitlab: the events API returned no merge requests at all, so the"
+            " GitLab counts are wrong now; the endpoint probably changed",
             file=sys.stderr,
         )
     cache = {}
@@ -170,7 +170,7 @@ def main():
             failed = True
             print(f"gitlab: {exc}", file=sys.stderr)
 
-    print(f"PR activity, rolling windows ending {iso(now)}\n")
+    print(f"PRs created and reviewed as of {iso(now)}\n")
     print(f"{'forge':<10}{'window':<12}{'created':>8}{'reviewed':>10}")
     for label, data in (("GitHub", gh), ("GitLab", gl)):
         if data is None:
@@ -185,11 +185,10 @@ def main():
             r = gh[name][1] + gl[name][1]
             print(f"{'TOTAL':<10}{name:<12}{c:>8}{r:>10}")
     print(
-        "\nreviewed = PRs/MRs I commented on, approved, requested changes on or"
-        "\nclosed. GitHub counts submitted reviews (approve / request changes /"
-        "\ncomment verdicts); plain thread comments and plain wiki/code comments"
-        "\nare not counted there. GitLab counts distinct merge requests by other"
-        "\npeople per window; your own merge requests are excluded.",
+        "\nreviewed = you commented on it, approved it, asked for changes or"
+        "\nclosed it. On GitHub only a submitted review counts, not a comment in"
+        "\nthe PR thread. On GitLab it counts merge requests by other people,"
+        "\nonce per window.",
         file=sys.stderr,
     )
     return 1 if failed else 0
