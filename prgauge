@@ -8,12 +8,13 @@ import subprocess
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 GITLAB = "https://gitlab.suse.de"
 REVIEW_ACTIONS = {"approved", "closed", "declined"}
 NOTE_TARGETS = {"Note", "DiffNote", "DiscussionNote"}
 MAX_PAGES = 60
-TOKEN_FILE = os.path.expanduser("~/.config/opencode/secrets/gitlab_suse_de.token")
+TOKEN_FILE = Path("~/.config/opencode/secrets/gitlab_suse_de.token").expanduser()
 
 WINDOWS = [
     ("last day", 1, "last_day"),
@@ -28,7 +29,8 @@ def iso(dt):
 
 
 def parse(ts):
-    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    when = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def bucket(buckets, key, when, now):
@@ -48,11 +50,15 @@ def github(now):
         os.environ.get("GH_USER", "bzoltan1"),
         " ".join(parts),
     )
-    out = subprocess.run(
+    proc = subprocess.run(
         ["gh", "api", "graphql", "-f", f"query={query}"],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    data = json.loads(out)
+        capture_output=True, text=True,
+    )
+    if proc.returncode:
+        raise RuntimeError(
+            (proc.stderr or proc.stdout).strip() or f"gh exited {proc.returncode}"
+        )
+    data = json.loads(proc.stdout)
     if "errors" in data:
         raise RuntimeError(data["errors"][0].get("message", "graphql error"))
     user = data["data"]["user"]
@@ -153,17 +159,20 @@ def gitlab(now, token):
 def main():
     now = datetime.now(timezone.utc)
     gh = gl = None
+    failed = False
     try:
         gh = github(now)
     except Exception as exc:
+        failed = True
         print(f"github: {exc}", file=sys.stderr)
     token = os.environ.get("GITLAB_TOKEN")
-    if not token and os.path.exists(TOKEN_FILE):
-        token = open(TOKEN_FILE).read().strip()
+    if not token and TOKEN_FILE.exists():
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     if token:
         try:
             gl = gitlab(now, token)
         except Exception as exc:
+            failed = True
             print(f"gitlab: {exc}", file=sys.stderr)
 
     print(f"PR activity, rolling windows ending {iso(now)}\n")
@@ -185,9 +194,11 @@ def main():
         "\nclosed. GitHub counts submitted reviews (approve / request changes /"
         "\ncomment verdicts); plain thread comments and plain wiki/code comments"
         "\nare not counted there. GitLab counts distinct merge requests by other"
-        "\npeople per window; your own merge requests are excluded."
+        "\npeople per window; your own merge requests are excluded.",
+        file=sys.stderr,
     )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
