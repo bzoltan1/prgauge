@@ -254,7 +254,7 @@ NOEQUALS
 class GitlabConfigTest(unittest.TestCase):
     def setUp(self):
         self.saved = {k: os.environ.pop(k, None) for k in
-                      ("GITLAB_URL", "GITLAB_TOKEN", "GITLAB_TOKEN_FILE")}
+                      ("GITLAB_URL", "GITLAB_TOKEN", "GITLAB_TOKEN_FILE", "GITLAB_USER")}
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -270,16 +270,53 @@ class GitlabConfigTest(unittest.TestCase):
             os.environ["GITLAB_URL"] = "https://gitlab.example/"
             os.environ["GITLAB_TOKEN_FILE"] = str(token_file)
             self.assertEqual(
-                prgauge.gitlab_config(), ("https://gitlab.example", "secret")
+                prgauge.gitlab_config(), ("https://gitlab.example", "secret", "")
             )
 
     def test_nothing_configured_is_not_an_error(self):
-        self.assertEqual(prgauge.gitlab_config(), ("", ""))
+        self.assertEqual(prgauge.gitlab_config(), ("", "", ""))
+
+    def test_username_is_read_from_the_environment(self):
+        os.environ["GITLAB_USER"] = "someone"
+        self.assertEqual(prgauge.gitlab_config()[2], "someone")
 
     def test_token_wins_over_token_file(self):
         os.environ["GITLAB_TOKEN"] = "direct"
         os.environ["GITLAB_TOKEN_FILE"] = "/does/not/exist"
         self.assertEqual(prgauge.gitlab_config()[1], "direct")
+
+
+class GitlabUserTest(unittest.TestCase):
+    def setUp(self):
+        self.original = prgauge.gitlab_request
+
+    def tearDown(self):
+        prgauge.gitlab_request = self.original
+
+    def test_username_is_resolved_to_an_id(self):
+        def fake(url, token, with_headers=False):
+            self.assertEqual(url, f"{BASE}/api/v4/users?username=someone")
+            return [{"id": 591}]
+
+        prgauge.gitlab_request = fake
+        self.assertEqual(prgauge.gitlab_user_id(BASE, "t", "someone"), 591)
+
+    def test_unknown_username_is_an_error(self):
+        prgauge.gitlab_request = lambda url, token, with_headers=False: []
+        with self.assertRaisesRegex(RuntimeError, "no GitLab user named"):
+            prgauge.gitlab_user_id(BASE, "t", "nobody")
+
+    def test_username_with_url_syntax_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "not a GitLab username"):
+            prgauge.gitlab_user_id(BASE, "t", "../admin")
+
+    def test_events_are_fetched_for_the_requested_user(self):
+        def fake(url, token, with_headers=False):
+            self.assertIn(f"{BASE}/api/v4/users/591/events?", url)
+            return [], {"Link": ""}
+
+        prgauge.gitlab_request = fake
+        self.assertEqual(list(prgauge.gitlab_events(NOW, BASE, "t", 591)), [])
 
 
 if __name__ == "__main__":

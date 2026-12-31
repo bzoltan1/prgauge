@@ -154,9 +154,10 @@ def mr_author(key, base, token, cache):
     return cache[key]
 
 
-def gitlab_events(now, base, token):
+def gitlab_events(now, base, token, user_id=None):
     oldest = now - timedelta(days=max(days for _, days in WINDOWS) + 1)
-    url = f"{base}/api/v4/events?after={oldest.date().isoformat()}&per_page=100&sort=desc"
+    path = f"/api/v4/users/{user_id}/events" if user_id else "/api/v4/events"
+    url = f"{base}{path}?after={oldest.date().isoformat()}&per_page=100&sort=desc"
     pages = 0
     while url:
         pages += 1
@@ -173,9 +174,21 @@ def gitlab_events(now, base, token):
         url = match.group(1) if match else None
 
 
-def gitlab(now, base, token):
-    me = gitlab_request(f"{base}/api/v4/user", token)["id"]
-    events = list(gitlab_events(now, base, token))
+def gitlab_user_id(base, token, username):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", username):
+        raise RuntimeError(f"not a GitLab username: {username!r}")
+    found = gitlab_request(f"{base}/api/v4/users?username={username}", token)
+    if not found:
+        raise RuntimeError(f"no GitLab user named {username!r}")
+    return found[0]["id"]
+
+
+def gitlab(now, base, token, username=""):
+    if username:
+        me = gitlab_user_id(base, token, username)
+    else:
+        me = gitlab_request(f"{base}/api/v4/user", token)["id"]
+    events = list(gitlab_events(now, base, token, me if username else None))
     if not any(created_key(ev) or reviewed_key(ev) for ev in events):
         print(
             "gitlab: the events API returned no merge requests at all, so the"
@@ -190,9 +203,10 @@ def gitlab_config():
     base = os.environ.get("GITLAB_URL", "").rstrip("/")
     token = os.environ.get("GITLAB_TOKEN", "")
     token_file = os.environ.get("GITLAB_TOKEN_FILE", "")
+    username = os.environ.get("GITLAB_USER", "").strip()
     if not token and token_file:
         token = Path(token_file).expanduser().read_text(encoding="utf-8").strip()
-    return base, token
+    return base, token, username
 
 
 def main():
@@ -205,7 +219,7 @@ def main():
     except Exception as exc:
         failed = True
         print(f"github: {exc}", file=sys.stderr)
-    base, token = gitlab_config()
+    base, token, username = gitlab_config()
     if not base and not token:
         print(
             "gitlab: no GITLAB_URL configured, skipping GitLab",
@@ -219,7 +233,7 @@ def main():
         )
     else:
         try:
-            gl = gitlab(now, base, token)
+            gl = gitlab(now, base, token, username)
         except Exception as exc:
             failed = True
             print(f"gitlab: {exc}", file=sys.stderr)
