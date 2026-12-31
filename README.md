@@ -56,6 +56,7 @@ keys the environment does not already set are used:
 | `GITLAB_TOKEN` | the token itself |
 | `GITLAB_TOKEN_FILE` | path to a file holding the token, `GITLAB_TOKEN` wins over it |
 | `GH_USER` | GitHub login to report on, defaults to the account `gh` is logged in as |
+| `GITLAB_USER` | GitLab username to report on, defaults to the token owner |
 
 GitLab is skipped when `GITLAB_URL` or the token is missing. Setting only one of
 them is an error and exits 1. Keep the token file readable by you alone:
@@ -87,6 +88,11 @@ chmod 600 ~/.config/prgauge/.env
   failure.
 - GitHub caps a `contributionsCollection` at one year, which is why the year
   window is 365 days.
+- Reporting on another account shows only what your credentials may see: GitHub
+  hides other people's private contributions, and GitLab returns the events your
+  token is allowed to read.
+- Looking at someone else's merge requests still skips their own; the exclusion
+  follows the account being reported on, not the token owner.
 - The GitLab half takes about 10 seconds: the events come in pages, and every
   reviewed merge request needs an author lookup.
 
